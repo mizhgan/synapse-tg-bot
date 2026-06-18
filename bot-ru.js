@@ -236,6 +236,153 @@ class MatrixClient {
       );
     }
   }
+
+  async searchRooms(searchTerm, limit = 20) {
+    try {
+      const response = await axios.get(
+        `${this.baseUrl}/_synapse/admin/v1/rooms`,
+        {
+          headers: this.headers,
+          params: { search_term: searchTerm, limit },
+        }
+      );
+      return response.data;
+    } catch (error) {
+      console.error(
+        "Ошибка поиска комнат:",
+        error.response?.data || error.message
+      );
+      throw new Error(
+        `Не удалось найти комнаты: ${
+          error.response?.data?.error || error.message
+        }`
+      );
+    }
+  }
+
+  async getRoomMembers(roomId) {
+    try {
+      const response = await axios.get(
+        `${this.baseUrl}/_synapse/admin/v1/rooms/${encodeURIComponent(
+          roomId
+        )}/members`,
+        { headers: this.headers }
+      );
+      return response.data;
+    } catch (error) {
+      console.error(
+        "Ошибка получения участников комнаты:",
+        error.response?.data || error.message
+      );
+      throw new Error(
+        `Не удалось получить участников комнаты: ${
+          error.response?.data?.error || error.message
+        }`
+      );
+    }
+  }
+
+  async getRoomPowerLevels(roomId) {
+    try {
+      const response = await axios.get(
+        `${this.baseUrl}/_synapse/admin/v1/rooms/${encodeURIComponent(
+          roomId
+        )}/state`,
+        { headers: this.headers }
+      );
+      const events = response.data.state || [];
+      const powerLevelsEvent = events.find(
+        (event) => event.type === "m.room.power_levels"
+      );
+      return powerLevelsEvent ? powerLevelsEvent.content : {};
+    } catch (error) {
+      console.error(
+        "Ошибка получения уровней доступа комнаты:",
+        error.response?.data || error.message
+      );
+      throw new Error(
+        `Не удалось получить уровни доступа комнаты: ${
+          error.response?.data?.error || error.message
+        }`
+      );
+    }
+  }
+
+  // Администратором комнаты считается участник с уровнем доступа >= 100
+  async getRoomAdmins(roomId) {
+    const [membersData, powerLevels] = await Promise.all([
+      this.getRoomMembers(roomId),
+      this.getRoomPowerLevels(roomId),
+    ]);
+
+    const members = membersData.members || [];
+    const users = powerLevels.users || {};
+    const usersDefault = powerLevels.users_default || 0;
+
+    return members.filter((userId) => (users[userId] ?? usersDefault) >= 100);
+  }
+
+  // Выпускает access token от имени указанного пользователя (puppet login)
+  async loginAsUser(userId) {
+    try {
+      const response = await axios.post(
+        `${this.baseUrl}/_synapse/admin/v1/users/${encodeURIComponent(
+          userId
+        )}/login`,
+        {},
+        { headers: this.headers }
+      );
+      return response.data.access_token;
+    } catch (error) {
+      console.error(
+        "Ошибка получения токена доступа пользователя:",
+        error.response?.data || error.message
+      );
+      throw new Error(
+        `Не удалось получить токен доступа пользователя: ${
+          error.response?.data?.error || error.message
+        }`
+      );
+    }
+  }
+
+  async kickUserFromRoom(roomId, userId) {
+    const userAccessToken = await this.loginAsUser(userId);
+
+    try {
+      const response = await axios.post(
+        `${this.baseUrl}/_matrix/client/v3/rooms/${encodeURIComponent(
+          roomId
+        )}/leave`,
+        {},
+        { headers: { Authorization: `Bearer ${userAccessToken}` } }
+      );
+      return response.data;
+    } catch (error) {
+      console.error(
+        "Ошибка удаления пользователя из комнаты:",
+        error.response?.data || error.message
+      );
+      throw new Error(
+        `Не удалось удалить пользователя из комнаты: ${
+          error.response?.data?.error || error.message
+        }`
+      );
+    } finally {
+      try {
+        await axios.post(
+          `${this.baseUrl}/_matrix/client/v3/logout`,
+          {},
+          { headers: { Authorization: `Bearer ${userAccessToken}` } }
+        );
+      } catch (logoutError) {
+        console.warn(
+          "Не удалось завершить временную сессию пользователя:",
+          logoutError.response?.data || logoutError.message
+        );
+      }
+    }
+  }
 }
 
 const matrixClient = new MatrixClient(MATRIX_URL, MATRIX_ADMIN_TOKEN);
@@ -251,6 +398,12 @@ function createMainKeyboard() {
           {
             text: "❌ Деактивировать пользователя",
             callback_data: "deactivate_menu",
+          },
+        ],
+        [
+          {
+            text: "🚪 Удалить из комнаты",
+            callback_data: "kick_menu",
           },
         ],
         [{ text: "🔒 Моя информация", callback_data: "show_my_info" }],
@@ -369,6 +522,34 @@ function createSearchResultKeyboard(
     { text: "🔍 Новый поиск", callback_data: "search_users" },
     { text: "🔙 В главное меню", callback_data: "back_to_menu" },
   ]);
+
+  return { reply_markup: { inline_keyboard: keyboard } };
+}
+
+function createRoomSelectionKeyboard(rooms) {
+  const keyboard = rooms.map((room, index) => [
+    {
+      text: `${room.name || room.canonical_alias || room.room_id} (${
+        room.joined_members
+      } чел.)`,
+      callback_data: `roomidx_${index}`,
+    },
+  ]);
+
+  keyboard.push([{ text: "🔙 В главное меню", callback_data: "back_to_menu" }]);
+
+  return { reply_markup: { inline_keyboard: keyboard } };
+}
+
+function createRoomMemberKeyboard(members, admins) {
+  const keyboard = members.map((userId, index) => [
+    {
+      text: `${admins.includes(userId) ? "👑 " : ""}${userId}`,
+      callback_data: `kickuseridx_${index}`,
+    },
+  ]);
+
+  keyboard.push([{ text: "🔙 В главное меню", callback_data: "back_to_menu" }]);
 
   return { reply_markup: { inline_keyboard: keyboard } };
 }
@@ -641,6 +822,75 @@ bot.on(
         );
 
         // Очищаем состояние поиска
+        userStates.delete(chatId);
+      }
+      return;
+    }
+
+    // Проверяем, находится ли пользователь в режиме ввода поиска комнаты
+    if (userState && userState.waiting_for_room_search) {
+      const searchTerm = msg.text.trim();
+
+      if (!searchTerm) {
+        bot.sendMessage(
+          chatId,
+          "❌ Пожалуйста, введите корректный поисковый запрос."
+        );
+        return;
+      }
+
+      const searchingMessage = await bot.sendMessage(
+        chatId,
+        `🔍 Поиск комнаты: "${searchTerm}"...`
+      );
+
+      try {
+        const roomResults = await matrixClient.searchRooms(searchTerm);
+        const rooms = roomResults.rooms || [];
+
+        if (rooms.length === 0) {
+          await bot.editMessageText(
+            `🔍 *Результаты поиска*\n\nКомнаты, соответствующие запросу "${searchTerm}", не найдены.`,
+            {
+              chat_id: chatId,
+              message_id: searchingMessage.message_id,
+              parse_mode: "Markdown",
+              reply_markup: {
+                inline_keyboard: [
+                  [{ text: "🔙 В главное меню", callback_data: "back_to_menu" }],
+                ],
+              },
+            }
+          );
+          userStates.delete(chatId);
+          return;
+        }
+
+        userStates.set(chatId, { room_results: rooms });
+
+        await bot.editMessageText(
+          `🚪 *Выберите комнату*\n\nНайдено ${rooms.length} комнат(ы) по запросу: "${searchTerm}"`,
+          {
+            chat_id: chatId,
+            message_id: searchingMessage.message_id,
+            parse_mode: "Markdown",
+            ...createRoomSelectionKeyboard(rooms),
+          }
+        );
+      } catch (error) {
+        await bot.editMessageText(
+          `❌ *Ошибка поиска комнат*\n\nОшибка: ${error.message}`,
+          {
+            chat_id: chatId,
+            message_id: searchingMessage.message_id,
+            parse_mode: "Markdown",
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: "🔙 В главное меню", callback_data: "back_to_menu" }],
+              ],
+            },
+          }
+        );
         userStates.delete(chatId);
       }
     }
@@ -1048,6 +1298,202 @@ bot.on(
               },
             }
           );
+        }
+      } else if (data === "kick_menu") {
+        await bot.editMessageText(
+          "🚪 *Удаление пользователя из комнаты*\n\nВведите название, алиас или ID комнаты для поиска:\n\nВведите ваш поисковый запрос и отправьте его как сообщение.",
+          {
+            chat_id: chatId,
+            message_id: messageId,
+            parse_mode: "Markdown",
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: "🔙 В главное меню", callback_data: "back_to_menu" }],
+              ],
+            },
+          }
+        );
+
+        userStates.set(chatId, { waiting_for_room_search: true });
+      } else if (data.startsWith("roomidx_")) {
+        const index = parseInt(data.substring("roomidx_".length));
+        const state = userStates.get(chatId);
+
+        if (!state || !state.room_results || !state.room_results[index]) {
+          await bot.editMessageText("❌ Комната не найдена. Попробуйте снова.", {
+            chat_id: chatId,
+            message_id: messageId,
+            ...createMainKeyboard(),
+          });
+          return;
+        }
+
+        const room = state.room_results[index];
+
+        await bot.editMessageText(`🔄 Загрузка участников комнаты...`, {
+          chat_id: chatId,
+          message_id: messageId,
+        });
+
+        const membersData = await matrixClient.getRoomMembers(room.room_id);
+        const admins = await matrixClient.getRoomAdmins(room.room_id);
+        const members = membersData.members || [];
+
+        if (members.length === 0) {
+          await bot.editMessageText("ℹ️ В этой комнате нет участников.", {
+            chat_id: chatId,
+            message_id: messageId,
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: "🔙 В главное меню", callback_data: "back_to_menu" }],
+              ],
+            },
+          });
+          return;
+        }
+
+        state.kick_room = room;
+        state.kick_members = members;
+        state.kick_admins = admins;
+        userStates.set(chatId, state);
+
+        await bot.editMessageText(
+          `🚪 *Комната:* ${
+            room.name || room.canonical_alias || room.room_id
+          }\n\nВыберите пользователя для удаления:\n\n👑 — администратор комнаты`,
+          {
+            chat_id: chatId,
+            message_id: messageId,
+            parse_mode: "Markdown",
+            ...createRoomMemberKeyboard(members, admins),
+          }
+        );
+      } else if (data.startsWith("kickuseridx_")) {
+        const index = parseInt(data.substring("kickuseridx_".length));
+        const state = userStates.get(chatId);
+
+        if (!state || !state.kick_members || !state.kick_members[index]) {
+          await bot.editMessageText(
+            "❌ Пользователь не найден. Попробуйте снова.",
+            {
+              chat_id: chatId,
+              message_id: messageId,
+              ...createMainKeyboard(),
+            }
+          );
+          return;
+        }
+
+        const targetUserId = state.kick_members[index];
+        const admins = state.kick_admins || [];
+        const isAdmin = admins.includes(targetUserId);
+        const isSoleAdmin = isAdmin && admins.length === 1;
+
+        state.kick_target = targetUserId;
+        userStates.set(chatId, state);
+
+        let warningText = "";
+        if (isSoleAdmin) {
+          warningText =
+            "\n\n⚠️ *ВНИМАНИЕ!* Этот пользователь — *единственный администратор* комнаты. После удаления в комнате не останется администраторов.";
+        } else if (isAdmin) {
+          warningText =
+            "\n\n👑 Этот пользователь является администратором комнаты (но не единственным).";
+        }
+
+        await bot.editMessageText(
+          `⚠️ *Подтверждение удаления*\n\nВы уверены, что хотите удалить пользователя:\n\`${targetUserId}\`\nиз комнаты \`${
+            state.kick_room.name ||
+            state.kick_room.canonical_alias ||
+            state.kick_room.room_id
+          }\`?${warningText}`,
+          {
+            chat_id: chatId,
+            message_id: messageId,
+            parse_mode: "Markdown",
+            reply_markup: {
+              inline_keyboard: [
+                [
+                  {
+                    text: isSoleAdmin
+                      ? "⚠️ Да, удалить (без админа)"
+                      : "✅ Да, удалить",
+                    callback_data: "confirm_kick",
+                  },
+                  { text: "❌ Отмена", callback_data: "back_to_menu" },
+                ],
+              ],
+            },
+          }
+        );
+      } else if (data === "confirm_kick") {
+        const state = userStates.get(chatId);
+
+        if (!state || !state.kick_room || !state.kick_target) {
+          await bot.editMessageText(
+            "❌ Данные операции устарели. Попробуйте снова.",
+            {
+              chat_id: chatId,
+              message_id: messageId,
+              ...createMainKeyboard(),
+            }
+          );
+          return;
+        }
+
+        const { kick_room: room, kick_target: targetUserId } = state;
+
+        await bot.editMessageText(
+          `🔄 Удаление пользователя ${targetUserId} из комнаты...`,
+          {
+            chat_id: chatId,
+            message_id: messageId,
+          }
+        );
+
+        try {
+          await matrixClient.kickUserFromRoom(room.room_id, targetUserId);
+
+          const userInfo = `${user.first_name || ""} ${
+            user.last_name || ""
+          }`.trim();
+          const username = user.username
+            ? `@${user.username}`
+            : "нет имени пользователя";
+          console.log(`🔴 Пользователь удалён из комнаты администратором:`);
+          console.log(`   Администратор: ${userInfo} (${username})`);
+          console.log(`   ID администратора: ${user.id}`);
+          console.log(`   Комната: ${room.room_id}`);
+          console.log(`   Удалён: ${targetUserId}`);
+          console.log(`   Время: ${new Date().toISOString()}`);
+
+          await bot.editMessageText(
+            `✅ *Пользователь удалён*\n\nПользователь \`${targetUserId}\` был удалён из комнаты \`${
+              room.name || room.canonical_alias || room.room_id
+            }\`.`,
+            {
+              chat_id: chatId,
+              message_id: messageId,
+              parse_mode: "Markdown",
+              reply_markup: {
+                inline_keyboard: [
+                  [{ text: "🚪 Удалить ещё", callback_data: "kick_menu" }],
+                  [{ text: "🔙 В главное меню", callback_data: "back_to_menu" }],
+                ],
+              },
+            }
+          );
+        } catch (error) {
+          await bot.editMessageText(`❌ *Ошибка удаления*\n\nОшибка: ${error.message}`, {
+            chat_id: chatId,
+            message_id: messageId,
+            parse_mode: "Markdown",
+            reply_markup: {
+              inline_keyboard: [
+                [{ text: "🔙 В главное меню", callback_data: "back_to_menu" }],
+              ],
+            },
+          });
         }
       } else if (data === "back_to_menu") {
         userStates.delete(chatId);
