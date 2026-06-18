@@ -322,82 +322,40 @@ class MatrixClient {
     return members.filter((userId) => (users[userId] ?? usersDefault) >= 100);
   }
 
-  async whoami() {
+  // Выпускает access token от имени указанного пользователя (puppet login)
+  async loginAsUser(userId) {
     try {
-      const response = await axios.get(
-        `${this.baseUrl}/_matrix/client/v3/account/whoami`,
+      const response = await axios.post(
+        `${this.baseUrl}/_synapse/admin/v1/users/${encodeURIComponent(
+          userId
+        )}/login`,
+        {},
         { headers: this.headers }
       );
-      return response.data;
+      return response.data.access_token;
     } catch (error) {
       console.error(
-        "Ошибка определения пользователя администратора:",
+        "Ошибка получения токена доступа пользователя:",
         error.response?.data || error.message
       );
       throw new Error(
-        `Не удалось определить пользователя администратора: ${
+        `Не удалось получить токен доступа пользователя: ${
           error.response?.data?.error || error.message
         }`
       );
     }
   }
 
-  async forceJoinRoom(roomId, userId) {
-    try {
-      await axios.post(
-        `${this.baseUrl}/_synapse/admin/v1/join/${encodeURIComponent(
-          roomId
-        )}`,
-        { user_id: userId },
-        { headers: this.headers }
-      );
-    } catch (error) {
-      console.error(
-        "Ошибка присоединения администратора к комнате:",
-        error.response?.data || error.message
-      );
-      throw new Error(
-        `Не удалось присоединиться к комнате: ${
-          error.response?.data?.error || error.message
-        }`
-      );
-    }
-  }
-
-  async makeRoomAdmin(roomId, userId) {
-    try {
-      await axios.post(
-        `${this.baseUrl}/_synapse/admin/v1/rooms/${encodeURIComponent(
-          roomId
-        )}/make_room_admin`,
-        { user_id: userId },
-        { headers: this.headers }
-      );
-    } catch (error) {
-      console.error(
-        "Ошибка получения прав администратора в комнате:",
-        error.response?.data || error.message
-      );
-      throw new Error(
-        `Не удалось получить права администратора в комнате: ${
-          error.response?.data?.error || error.message
-        }`
-      );
-    }
-  }
-
-  async kickUserFromRoom(roomId, userId, reason) {
-    const me = await this.whoami();
-    await this.forceJoinRoom(roomId, me.user_id);
-    await this.makeRoomAdmin(roomId, me.user_id);
+  async kickUserFromRoom(roomId, userId) {
+    const userAccessToken = await this.loginAsUser(userId);
 
     try {
       const response = await axios.post(
         `${this.baseUrl}/_matrix/client/v3/rooms/${encodeURIComponent(
           roomId
-        )}/kick`,
-        { user_id: userId, reason: reason || "Удалён администратором" },
-        { headers: this.headers }
+        )}/leave`,
+        {},
+        { headers: { Authorization: `Bearer ${userAccessToken}` } }
       );
       return response.data;
     } catch (error) {
@@ -410,6 +368,19 @@ class MatrixClient {
           error.response?.data?.error || error.message
         }`
       );
+    } finally {
+      try {
+        await axios.post(
+          `${this.baseUrl}/_matrix/client/v3/logout`,
+          {},
+          { headers: { Authorization: `Bearer ${userAccessToken}` } }
+        );
+      } catch (logoutError) {
+        console.warn(
+          "Не удалось завершить временную сессию пользователя:",
+          logoutError.response?.data || logoutError.message
+        );
+      }
     }
   }
 }

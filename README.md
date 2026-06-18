@@ -140,9 +140,9 @@ The bot uses these Matrix Synapse Admin API endpoints:
 - `GET /_synapse/admin/v1/rooms` - Search/list rooms
 - `GET /_synapse/admin/v1/rooms/{room_id}/members` - List room members
 - `GET /_synapse/admin/v1/rooms/{room_id}/state` - Read room state (power levels)
-- `POST /_synapse/admin/v1/join/{room_id}` - Join the bot's admin account to a room
-- `POST /_synapse/admin/v1/rooms/{room_id}/make_room_admin` - Grant the bot's admin account room admin power
-- `POST /_matrix/client/v3/rooms/{room_id}/kick` - Remove a user from a room
+- `POST /_synapse/admin/v1/users/{user_id}/login` - Obtain a temporary access token for the target user (puppet login)
+- `POST /_matrix/client/v3/rooms/{room_id}/leave` - Make the user leave the room (performed using their own token)
+- `POST /_matrix/client/v3/logout` - Invalidate the temporary puppet token after use
 
 ## Error Handling
 
