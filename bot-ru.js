@@ -260,6 +260,55 @@ class MatrixClient {
     }
   }
 
+  async getUserJoinedRoomIds(userId) {
+    try {
+      const response = await axios.get(
+        `${this.baseUrl}/_synapse/admin/v1/users/${encodeURIComponent(
+          userId
+        )}/joined_rooms`,
+        { headers: this.headers }
+      );
+      return response.data.joined_rooms || [];
+    } catch (error) {
+      console.error(
+        "Ошибка получения комнат пользователя:",
+        error.response?.data || error.message
+      );
+      throw new Error(
+        `Не удалось получить комнаты пользователя: ${
+          error.response?.data?.error || error.message
+        }`
+      );
+    }
+  }
+
+  async getRoomDetails(roomId) {
+    try {
+      const response = await axios.get(
+        `${this.baseUrl}/_synapse/admin/v1/rooms/${encodeURIComponent(
+          roomId
+        )}`,
+        { headers: this.headers }
+      );
+      return response.data;
+    } catch (error) {
+      console.error(
+        "Ошибка получения информации о комнате:",
+        error.response?.data || error.message
+      );
+      throw new Error(
+        `Не удалось получить информацию о комнате: ${
+          error.response?.data?.error || error.message
+        }`
+      );
+    }
+  }
+
+  async getUserRooms(userId) {
+    const roomIds = await this.getUserJoinedRoomIds(userId);
+    return Promise.all(roomIds.map((roomId) => this.getRoomDetails(roomId)));
+  }
+
   async getRoomMembers(roomId) {
     try {
       const response = await axios.get(
@@ -1027,6 +1076,12 @@ bot.on(
           }
 
           buttons.push([
+            {
+              text: "🏠 Комнаты пользователя",
+              callback_data: `userrooms_${userId}`,
+            },
+          ]);
+          buttons.push([
             { text: "🔙 Назад к поиску", callback_data: "back_to_search" },
           ]);
           buttons.push([
@@ -1288,6 +1343,70 @@ bot.on(
                       callback_data: "deactivate_menu",
                     },
                   ],
+                  [
+                    {
+                      text: "🔙 В главное меню",
+                      callback_data: "back_to_menu",
+                    },
+                  ],
+                ],
+              },
+            }
+          );
+        }
+      } else if (data.startsWith("userrooms_")) {
+        const userId = data.substring("userrooms_".length);
+
+        await bot.editMessageText(`🔄 Загрузка комнат пользователя ${userId}...`, {
+          chat_id: chatId,
+          message_id: messageId,
+        });
+
+        try {
+          const rooms = await matrixClient.getUserRooms(userId);
+
+          if (rooms.length === 0) {
+            await bot.editMessageText(
+              `ℹ️ Пользователь \`${userId}\` не состоит ни в одной комнате.`,
+              {
+                chat_id: chatId,
+                message_id: messageId,
+                parse_mode: "Markdown",
+                reply_markup: {
+                  inline_keyboard: [
+                    [
+                      {
+                        text: "🔙 В главное меню",
+                        callback_data: "back_to_menu",
+                      },
+                    ],
+                  ],
+                },
+              }
+            );
+            return;
+          }
+
+          userStates.set(chatId, { room_results: rooms });
+
+          await bot.editMessageText(
+            `🏠 *Комнаты пользователя* \`${userId}\`\n\nВсего комнат: ${rooms.length}\n\nВыберите комнату, чтобы перейти к удалению пользователей из неё:`,
+            {
+              chat_id: chatId,
+              message_id: messageId,
+              parse_mode: "Markdown",
+              ...createRoomSelectionKeyboard(rooms),
+            }
+          );
+        } catch (error) {
+          await bot.editMessageText(
+            `❌ *Ошибка получения комнат пользователя*\n\nОшибка: ${error.message}`,
+            {
+              chat_id: chatId,
+              message_id: messageId,
+              parse_mode: "Markdown",
+              reply_markup: {
+                inline_keyboard: [
                   [
                     {
                       text: "🔙 В главное меню",
