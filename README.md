@@ -19,10 +19,9 @@ A secure Telegram bot for managing Matrix Synapse server users with an intuitive
 - 🚫 **Unauthorized Access Blocking**: Immediate blocking and logging of unauthorized attempts
 - ⚠️ **Confirmation Dialogs**: Multiple confirmation steps for destructive actions
 
-### Multi-language Support
-- 🇺🇸 **English Version**: `bot-complete.js` - Full-featured English interface
-- 🇷🇺 **Russian Version**: `bot-ru.js` - Complete Russian localization
-- 🔄 **Easy Switching**: Switch between language versions via package.json scripts
+### Room Management
+- 🚪 **Remove User From Room**: Find any room and kick any user from it
+- ⚠️ **Sole Admin Warning**: Warns before removing a user who is the only admin of a room
 
 ## Prerequisites
 
@@ -37,7 +36,7 @@ A secure Telegram bot for managing Matrix Synapse server users with an intuitive
    ```bash
    # Files should include:
    # - package.json
-   # - bot.js
+   # - bot-ru.js
    # - .env.example
    # - README.md
    ```
@@ -138,6 +137,12 @@ The bot uses these Matrix Synapse Admin API endpoints:
 
 - `GET /_synapse/admin/v2/users` - List users
 - `POST /_synapse/admin/v1/deactivate/{user_id}` - Deactivate user
+- `GET /_synapse/admin/v1/rooms` - Search/list rooms
+- `GET /_synapse/admin/v1/rooms/{room_id}/members` - List room members
+- `GET /_synapse/admin/v1/rooms/{room_id}/state` - Read room state (power levels)
+- `POST /_synapse/admin/v1/join/{room_id}` - Join the bot's admin account to a room
+- `POST /_synapse/admin/v1/rooms/{room_id}/make_room_admin` - Grant the bot's admin account room admin power
+- `POST /_matrix/client/v3/rooms/{room_id}/kick` - Remove a user from a room
 
 ## Error Handling
 
@@ -185,7 +190,8 @@ process.env.NTBA_FIX_350 = 1;
 
 ```
 ├── package.json          # Dependencies and scripts
-├── bot.js                # Main bot application
+├── bot-ru.js             # Main bot application
+├── debug-matrix.js       # Standalone Matrix connectivity diagnostic script
 ├── .env.example          # Environment template
 ├── .env                  # Your configuration (not in git)
 └── README.md             # This file
