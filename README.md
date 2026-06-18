@@ -21,6 +21,7 @@ A secure Telegram bot for managing Matrix Synapse server users with an intuitive
 
 ### Room Management
 - 🚪 **Remove User From Room**: Find any room and kick any user from it
+- 🏠 **View User's Rooms**: From a user's info card, list every room they belong to and jump straight into the room removal flow for any of them
 - ⚠️ **Sole Admin Warning**: Warns before removing a user who is the only admin of a room
 
 ## Prerequisites
@@ -140,6 +141,8 @@ The bot uses these Matrix Synapse Admin API endpoints:
 - `GET /_synapse/admin/v1/rooms` - Search/list rooms
 - `GET /_synapse/admin/v1/rooms/{room_id}/members` - List room members
 - `GET /_synapse/admin/v1/rooms/{room_id}/state` - Read room state (power levels)
+- `GET /_synapse/admin/v1/rooms/{room_id}` - Get room details (name, alias, member count)
+- `GET /_synapse/admin/v1/users/{user_id}/joined_rooms` - List rooms a user belongs to
 - `POST /_synapse/admin/v1/users/{user_id}/login` - Obtain a temporary access token for the target user (puppet login)
 - `POST /_matrix/client/v3/rooms/{room_id}/leave` - Make the user leave the room (performed using their own token)
 - `POST /_matrix/client/v3/logout` - Invalidate the temporary puppet token after use
